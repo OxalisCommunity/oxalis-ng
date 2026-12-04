@@ -5,6 +5,7 @@ import lombok.ToString;
 import network.oxalis.vefa.peppol.common.model.*;
 
 import jakarta.xml.soap.MimeHeader;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Date;
 import java.util.List;
@@ -19,11 +20,26 @@ public class As4PayloadHeader extends Header {
 
     private final String conversationId;
 
+    /**
+     * Value of {@code eb:UserMessage/eb:MessageInfo/eb:Timestamp} of the received AS4 message, i.e. the time set by
+     * the sending Access Point (C2). This is NOT the time of reception (see
+     * {@link network.oxalis.ng.api.inbound.InboundMetadata#getTimestamp()}). Used as MLS milestone M1.
+     * Always UTC-based ({@link Instant}); a value received without time zone is interpreted as UTC.
+     * May be {@code null} if the message carried no timestamp.
+     */
+    private final Instant messageTimestamp;
+
     public As4PayloadHeader(Header header, Collection<MimeHeader> mimeHeaders, String cid, String conversationId) {
+        this(header, mimeHeaders, cid, conversationId, null);
+    }
+
+    public As4PayloadHeader(Header header, Collection<MimeHeader> mimeHeaders, String cid, String conversationId,
+                            Instant messageTimestamp) {
         this.header = header;
         this.mimeHeaders = mimeHeaders;
         this.cid = cid;
         this.conversationId = conversationId;
+        this.messageTimestamp = messageTimestamp;
     }
 
     @Override

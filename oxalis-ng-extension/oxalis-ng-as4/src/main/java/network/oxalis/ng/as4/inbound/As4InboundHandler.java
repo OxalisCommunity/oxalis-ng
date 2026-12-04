@@ -54,6 +54,7 @@ import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.nio.file.Path;
 import java.security.cert.X509Certificate;
+import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -447,7 +448,8 @@ public class As4InboundHandler {
                 sbdh = headerMlsEnricher.enrich(sbdh, senderCertificate);
 
                 // Get an "unexpected eof in prolog"
-                As4PayloadHeader header = new As4PayloadHeader(sbdh, partInfoHeaders.values(), contentId, userMessage.getMessageInfo().getMessageId());
+                As4PayloadHeader header = new As4PayloadHeader(sbdh, partInfoHeaders.values(), contentId,
+                        userMessage.getMessageInfo().getMessageId(), getSenderTimestamp(userMessage));
 
                 // Extract "fresh" InputStream
                 payloads.put(bis, header);
@@ -509,6 +511,7 @@ public class As4InboundHandler {
 
         as4EnvelopeHeader.setMessageId(userMessage.getMessageInfo().getMessageId());
         as4EnvelopeHeader.setConversationId(userMessage.getCollaborationInfo().getConversationId());
+        as4EnvelopeHeader.setMessageTimestamp(getSenderTimestamp(userMessage));
 
         as4EnvelopeHeader.setFromPartyId(userMessage.getPartyInfo().getFrom().getPartyId().stream().map(PartyId::getValue).collect(Collectors.toList()));
         as4EnvelopeHeader.setFromPartyRole(userMessage.getPartyInfo().getFrom().getRole());
@@ -527,6 +530,17 @@ public class As4InboundHandler {
         as4EnvelopeHeader.setPayloadCIDs(userMessage.getPayloadInfo().getPartInfo().stream().map(PartInfo::getHref).collect(Collectors.toList()));
 
         return as4EnvelopeHeader;
+    }
+
+    /**
+     * Timestamp set by the sending Access Point in eb:UserMessage/eb:MessageInfo/eb:Timestamp (MLS milestone M1).
+     * Not to be confused with {@link #getTimestamp(SOAPHeader)}, which is generated on reception.
+     */
+    private static Instant getSenderTimestamp(UserMessage userMessage) {
+        return Optional.ofNullable(userMessage.getMessageInfo())
+                .map(MessageInfo::getTimestamp)
+                .map(XMLUtil::xmlToInstant)
+                .orElse(null);
     }
 
     private Timestamp getTimestamp(SOAPHeader header) throws OxalisAs4Exception {

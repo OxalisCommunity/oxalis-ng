@@ -17,8 +17,8 @@ import javax.xml.datatype.DatatypeConfigurationException;
 import javax.xml.datatype.DatatypeFactory;
 import javax.xml.datatype.XMLGregorianCalendar;
 import java.security.cert.X509Certificate;
-import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.GregorianCalendar;
@@ -201,7 +201,7 @@ public class MessagingProvider {
     }
 
     private MessageInfo createMessageInfo(TransmissionRequest request) {
-        GregorianCalendar gcal = GregorianCalendar.from(LocalDateTime.now().atZone(ZoneId.systemDefault()));
+        GregorianCalendar gcal = GregorianCalendar.from(ZonedDateTime.now(ZoneOffset.UTC)); // ebMS timestamps MUST be UTC
         XMLGregorianCalendar xmlDate;
         try {
             xmlDate = DatatypeFactory.newInstance().newXMLGregorianCalendar(gcal);

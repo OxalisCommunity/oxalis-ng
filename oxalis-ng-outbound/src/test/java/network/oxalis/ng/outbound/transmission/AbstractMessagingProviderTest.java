@@ -135,6 +135,8 @@ public abstract class AbstractMessagingProviderTest {
         String messageId = userMessage.getMessageInfo().getMessageId();
 
         Assert.assertNotNull(timestamp);
+        Assert.assertEquals(timestamp.getTimezone(), 0, "eb:Timestamp MUST be UTC: " + timestamp);
+        Assert.assertTrue(timestamp.toXMLFormat().endsWith("Z"), "eb:Timestamp MUST be UTC: " + timestamp);
         Assert.assertNotNull(messageId);
 
 
