@@ -30,6 +30,7 @@ import network.oxalis.commons.certvalidator.api.CrlCache;
 import network.oxalis.commons.certvalidator.api.CrlFetcher;
 import network.oxalis.commons.certvalidator.util.SimpleCrlCache;
 import network.oxalis.ng.api.lang.OxalisLoadingException;
+import network.oxalis.ng.api.settings.Settings;
 import network.oxalis.ng.commons.guice.OxalisModule;
 import network.oxalis.vefa.peppol.common.lang.PeppolLoadingException;
 import network.oxalis.vefa.peppol.mode.Mode;
@@ -58,6 +59,8 @@ public class ModeModule extends OxalisModule {
 
     @Override
     protected void configure() {
+        bindSettings(CertificateConf.class);
+
         bind(OcspFetcher.class).to(OxalisOcspFetcher.class);
         bind(CrlCache.class).toInstance(new SimpleCrlCache());
         bind(CrlFetcher.class).to(OxalisCrlFetcher.class);
@@ -78,11 +81,11 @@ public class ModeModule extends OxalisModule {
     @Provides
     @Singleton
     @Named("certificate")
-    protected RequestConfig getRequestConfig() {
+    protected RequestConfig getRequestConfig(Settings<CertificateConf> settings) {
         return RequestConfig.custom()
-                .setConnectionRequestTimeout(Timeout.ofMilliseconds(10 * 1000))
-                .setConnectTimeout(Timeout.ofMilliseconds(10 * 1000))
-                .setResponseTimeout(Timeout.ofMilliseconds(10 * 1000))
+                .setConnectionRequestTimeout(Timeout.ofMilliseconds(settings.getInt(CertificateConf.TIMEOUT_SOCKET)))
+                .setConnectTimeout(Timeout.ofMilliseconds(settings.getInt(CertificateConf.TIMEOUT_CONNECT)))
+                .setResponseTimeout(Timeout.ofMilliseconds(settings.getInt(CertificateConf.TIMEOUT_READ)))
                 .build();
     }
 
