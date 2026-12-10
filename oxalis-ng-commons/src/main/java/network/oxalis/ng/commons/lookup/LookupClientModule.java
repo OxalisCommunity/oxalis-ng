@@ -1,23 +1,31 @@
 package network.oxalis.ng.commons.lookup;
 
+import com.google.common.base.Ticker;
 import com.google.inject.Provides;
 import com.google.inject.Singleton;
+import network.oxalis.ng.api.settings.Settings;
 import network.oxalis.ng.commons.guice.OxalisModule;
 import network.oxalis.ng.commons.mode.OxalisCertificateValidator;
 import network.oxalis.vefa.peppol.common.lang.PeppolLoadingException;
 import network.oxalis.vefa.peppol.lookup.LookupClient;
 import network.oxalis.vefa.peppol.lookup.LookupClientBuilder;
 import network.oxalis.vefa.peppol.lookup.api.MetadataFetcher;
+import network.oxalis.vefa.peppol.lookup.api.MetadataLocator;
+import network.oxalis.vefa.peppol.lookup.api.MetadataProvider;
+import network.oxalis.vefa.peppol.lookup.api.MetadataReader;
 import network.oxalis.vefa.peppol.mode.Mode;
 
 /**
  * Provides a single {@link LookupClient} shared by inbound and outbound processing, so that SMP lookups reuse the
- * Oxalis HTTP client and the cached {@link OxalisCertificateValidator}.
+ * Oxalis HTTP client and the cached {@link OxalisCertificateValidator}, and SMP service metadata is cached as
+ * configured by {@link LookupConf}.
  */
 public class LookupClientModule extends OxalisModule {
 
     @Override
     protected void configure() {
+        bindSettings(LookupConf.class);
+
         bind(MetadataFetcher.class)
                 .to(OxalisApacheFetcher.class);
     }
@@ -25,11 +33,16 @@ public class LookupClientModule extends OxalisModule {
     @Provides
     @Singleton
     protected LookupClient providesLookupClient(Mode mode, OxalisCertificateValidator certificateValidator,
-                                                MetadataFetcher fetcher)
+                                                MetadataFetcher fetcher, Settings<LookupConf> settings)
             throws PeppolLoadingException {
-        return LookupClientBuilder.forMode(mode)
+        // Resolved here as LookupClientBuilder.build() only does it when instantiating a plain LookupClient.
+        LookupClientBuilder builder = LookupClientBuilder.forMode(mode)
+                .locator(mode.initiate("lookup.locator.class", MetadataLocator.class))
+                .provider(mode.initiate("lookup.provider.class", MetadataProvider.class))
+                .reader(mode.initiate("lookup.reader.class", MetadataReader.class))
                 .fetcher(fetcher)
-                .certificateValidator(certificateValidator)
-                .build();
+                .certificateValidator(certificateValidator);
+
+        return new CachingLookupClient(builder, LookupCacheTimeToLive.of(settings), Ticker.systemTicker());
     }
 }

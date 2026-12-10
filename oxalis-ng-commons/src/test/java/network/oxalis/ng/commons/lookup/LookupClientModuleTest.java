@@ -24,6 +24,11 @@ public class LookupClientModuleTest {
     }
 
     @Test
+    public void lookupClientCachesServiceMetadata() {
+        Assert.assertTrue(lookupClientProvider.get() instanceof CachingLookupClient);
+    }
+
+    @Test
     public void metadataFetcherUsesOxalisHttpClient() {
         Assert.assertTrue(metadataFetcher instanceof OxalisApacheFetcher);
     }
