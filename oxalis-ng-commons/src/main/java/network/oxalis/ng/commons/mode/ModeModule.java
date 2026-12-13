@@ -28,7 +28,6 @@ import lombok.extern.slf4j.Slf4j;
 import network.oxalis.pkix.ocsp.api.OcspFetcher;
 import network.oxalis.commons.certvalidator.api.CrlCache;
 import network.oxalis.commons.certvalidator.api.CrlFetcher;
-import network.oxalis.commons.certvalidator.util.SimpleCrlCache;
 import network.oxalis.ng.api.lang.OxalisLoadingException;
 import network.oxalis.ng.api.settings.Settings;
 import network.oxalis.ng.commons.guice.OxalisModule;
@@ -57,12 +56,16 @@ import java.security.cert.CertificateException;
 @Slf4j
 public class ModeModule extends OxalisModule {
 
+    static CrlCache newCrlCache() {
+        return new ConcurrentCrlCache();
+    }
+
     @Override
     protected void configure() {
         bindSettings(CertificateConf.class);
 
         bind(OcspFetcher.class).to(OxalisOcspFetcher.class);
-        bind(CrlCache.class).toInstance(new SimpleCrlCache());
+        bind(CrlCache.class).toInstance(newCrlCache());
         bind(CrlFetcher.class).to(OxalisCrlFetcher.class);
 
         bind(Mode.class)
