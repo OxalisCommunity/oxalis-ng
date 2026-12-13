@@ -462,7 +462,7 @@ public class As4InboundHandler {
         try (SbdReader sbdReader = SbdReader.newInstance(is)) {
             return sbdReader.getHeader();
         } catch (SbdhException | IOException e) {
-            log.debug("Failed to read header for payload with Content-ID: {}", contentId, e);
+            log.warn("Failed to read SBDH from payload with Content-ID: {}", contentId, e);
             launderZipException(contentId, e);
             throw new OxalisAs4Exception("Could not extract SBDH from payload");
         }
