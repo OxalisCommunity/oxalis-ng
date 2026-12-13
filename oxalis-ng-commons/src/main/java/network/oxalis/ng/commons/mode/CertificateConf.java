@@ -6,6 +6,8 @@ import network.oxalis.ng.api.settings.Title;
 
 /**
  * Timeouts (milliseconds) of the HTTP requests made to fetch OCSP responses and CRLs while validating certificates.
+ * They apply to each phase of a request (connect, read) and not to the request as a whole, and a validation may try
+ * OCSP and then CRL, so one validation can take longer than a single timeout.
  */
 @Title("Certificate")
 public enum CertificateConf {

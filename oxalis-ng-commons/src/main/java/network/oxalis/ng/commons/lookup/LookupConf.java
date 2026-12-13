@@ -32,4 +32,11 @@ public enum LookupConf {
     @DefaultValue("10")
     CACHE_FAILURE_TIME_TO_LIVE,
 
+    /**
+     * Maximum number of participant and document type combinations kept in the cache, whatever their outcome.
+     */
+    @Path("oxalis.lookup.cache.maximum_size")
+    @DefaultValue("1000")
+    CACHE_MAXIMUM_SIZE,
+
 }

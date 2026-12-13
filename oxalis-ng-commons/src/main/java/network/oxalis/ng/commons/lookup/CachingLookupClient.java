@@ -34,20 +34,22 @@ import java.util.concurrent.ExecutionException;
 @Slf4j
 class CachingLookupClient extends LookupClient {
 
-    private static final long MAXIMUM_CACHE_SIZE = 1000;
-
     private final LookupCacheTimeToLive timeToLive;
 
     private final Ticker ticker;
 
     private final Cache<ServiceMetadataKey, CachedLookup> cache;
 
-    CachingLookupClient(LookupClientBuilder builder, LookupCacheTimeToLive timeToLive, Ticker ticker) {
+    CachingLookupClient(LookupClientBuilder builder, LookupCacheTimeToLive timeToLive, long maximumSize,
+                        Ticker ticker) {
         super(builder);
+        if (maximumSize < 0) {
+            throw new IllegalArgumentException("Lookup cache maximum size must not be negative: " + maximumSize);
+        }
         this.timeToLive = Objects.requireNonNull(timeToLive, "timeToLive");
         this.ticker = Objects.requireNonNull(ticker, "ticker");
         this.cache = CacheBuilder.newBuilder()
-                .maximumSize(MAXIMUM_CACHE_SIZE)
+                .maximumSize(maximumSize)
                 .expireAfterWrite(timeToLive.longest())
                 .ticker(ticker)
                 .build();
@@ -164,10 +166,12 @@ class CachingLookupClient extends LookupClient {
 
         ServiceMetadata get() throws LookupException, PeppolSecurityException {
             if (lookupException != null) {
-                throw lookupException;
+                throw lookupException instanceof NotFoundException
+                        ? new NotFoundException(lookupException.getMessage(), lookupException)
+                        : new LookupException(lookupException.getMessage(), lookupException);
             }
             if (securityException != null) {
-                throw securityException;
+                throw new PeppolSecurityException(securityException.getMessage(), securityException);
             }
             return serviceMetadata;
         }

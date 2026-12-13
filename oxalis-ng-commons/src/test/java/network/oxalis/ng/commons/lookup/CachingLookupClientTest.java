@@ -32,7 +32,14 @@ import java.io.FileNotFoundException;
 import java.net.URI;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -44,6 +51,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.testng.Assert.assertEquals;
+import static org.testng.Assert.assertNotSame;
 import static org.testng.Assert.assertSame;
 import static org.testng.Assert.assertTrue;
 import static org.testng.Assert.expectThrows;
@@ -166,11 +174,16 @@ public class CachingLookupClientTest {
         when(locator.lookup(any(ParticipantIdentifier.class))).thenThrow(notFound);
         LookupClient client = client(REGISTERED, NOT_REGISTERED, FAILURE);
 
-        assertSame(expectThrows(LookupException.class, () -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE)),
-                notFound);
+        LookupException first = expectThrows(NotFoundException.class,
+                () -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE));
         ticker.advance(NOT_REGISTERED.minusSeconds(1));
-        assertSame(expectThrows(LookupException.class, () -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE)),
-                notFound);
+        LookupException second = expectThrows(NotFoundException.class,
+                () -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE));
+
+        assertNotSame(first, second);
+        assertSame(first.getCause(), notFound);
+        assertSame(second.getCause(), notFound);
+        assertEquals(second.getMessage(), notFound.getMessage());
         verify(locator, times(1)).lookup(any(ParticipantIdentifier.class));
 
         ticker.advance(Duration.ofSeconds(1));
@@ -185,7 +198,7 @@ public class CachingLookupClientTest {
 
         LookupException e = expectThrows(LookupException.class,
                 () -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE));
-        assertTrue(e.getCause() instanceof FileNotFoundException);
+        assertTrue(e.getCause().getCause() instanceof FileNotFoundException);
         ticker.advance(FAILURE);
         expectThrows(LookupException.class, () -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE));
         verify(fetcher, times(1)).fetch(anyList());
@@ -220,9 +233,13 @@ public class CachingLookupClientTest {
         doThrow(untrusted).when(certificateValidator).validate(eq(Service.SMP), eq(smpCertificate));
         LookupClient client = client(REGISTERED, NOT_REGISTERED, FAILURE);
 
-        assertSame(expectThrows(PeppolSecurityException.class,
-                () -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE)), untrusted);
-        expectThrows(PeppolSecurityException.class, () -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE));
+        PeppolSecurityException first = expectThrows(PeppolSecurityException.class,
+                () -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE));
+        PeppolSecurityException second = expectThrows(PeppolSecurityException.class,
+                () -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE));
+        assertNotSame(first, second);
+        assertSame(first.getCause(), untrusted);
+        assertSame(second.getCause(), untrusted);
         verify(locator, times(1)).lookup(any(ParticipantIdentifier.class));
 
         ticker.advance(FAILURE);
@@ -277,14 +294,143 @@ public class CachingLookupClientTest {
         assertTrue(!CachingLookupClient.isNotRegistered(new LookupException("SMP unreachable")));
     }
 
+    @Test
+    public void concurrentLookupsOfSameKeyShareOneSmpRequest() throws Exception {
+        int threads = 16;
+        CountDownLatch loading = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger smpRequests = new AtomicInteger();
+        when(locator.lookup(any(ParticipantIdentifier.class))).thenAnswer(invocation -> {
+            smpRequests.incrementAndGet();
+            loading.countDown();
+
+            assertTrue(release.await(10, TimeUnit.SECONDS));
+            return SMP_LOCATION;
+        });
+        LookupClient client = client(REGISTERED, NOT_REGISTERED, FAILURE);
+
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<ServiceMetadata>> results = new ArrayList<>();
+            results.add(executor.submit(() -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE)));
+            assertTrue(loading.await(10, TimeUnit.SECONDS));
+            for (int i = 1; i < threads; i++) {
+                results.add(executor.submit(() -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE)));
+            }
+            release.countDown();
+
+            for (Future<ServiceMetadata> result : results) {
+                assertSame(result.get(10, TimeUnit.SECONDS), serviceMetadata);
+            }
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+
+        assertEquals(smpRequests.get(), 1);
+    }
+
+    @Test
+    public void concurrentLookupsOfSameFailingKeyShareOneSmpRequest() throws Exception {
+        int threads = 16;
+        CountDownLatch loading = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger smpRequests = new AtomicInteger();
+        when(locator.lookup(any(ParticipantIdentifier.class))).thenAnswer(invocation -> {
+            smpRequests.incrementAndGet();
+            loading.countDown();
+            assertTrue(release.await(10, TimeUnit.SECONDS));
+            throw new LookupException("SML unreachable");
+        });
+        LookupClient client = client(REGISTERED, NOT_REGISTERED, FAILURE);
+
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try {
+            List<Future<Object>> results = new ArrayList<>();
+            results.add(executor.submit(() -> lookupOutcome(client)));
+            assertTrue(loading.await(10, TimeUnit.SECONDS));
+            for (int i = 1; i < threads; i++) {
+                results.add(executor.submit(() -> lookupOutcome(client)));
+            }
+            release.countDown();
+
+            List<Object> failures = new ArrayList<>();
+            for (Future<Object> result : results) {
+                failures.add(result.get(10, TimeUnit.SECONDS));
+            }
+            assertEquals(failures.stream().distinct().count(), (long) threads, "each caller gets its own exception");
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+
+        assertEquals(smpRequests.get(), 1);
+    }
+
+    @Test
+    public void concurrentLookupsOfDifferentKeysDoNotBlockEachOther() throws Exception {
+        CountDownLatch bothLoading = new CountDownLatch(2);
+        when(locator.lookup(any(ParticipantIdentifier.class))).thenAnswer(invocation -> {
+            bothLoading.countDown();
+
+            assertTrue(bothLoading.await(10, TimeUnit.SECONDS));
+            return SMP_LOCATION;
+        });
+        LookupClient client = client(REGISTERED, NOT_REGISTERED, FAILURE);
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<ServiceMetadata> invoice = executor.submit(() -> client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE));
+            Future<ServiceMetadata> order =
+                    executor.submit(() -> client.getServiceMetadata(PARTICIPANT, OTHER_DOCUMENT_TYPE));
+
+            assertSame(invoice.get(10, TimeUnit.SECONDS), serviceMetadata);
+            assertSame(order.get(10, TimeUnit.SECONDS), serviceMetadata);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    public void maximumSizeLimitsNumberOfCachedLookups() throws Exception {
+        LookupClient client = client(REGISTERED, NOT_REGISTERED, FAILURE, 2);
+
+        for (int i = 0; i < 10; i++) {
+            client.getServiceMetadata(ParticipantIdentifier.of("0002:" + i), DOCUMENT_TYPE);
+        }
+        verify(locator, times(10)).lookup(any(ParticipantIdentifier.class));
+
+        client.getServiceMetadata(ParticipantIdentifier.of("0002:0"), DOCUMENT_TYPE);
+        verify(locator, times(11)).lookup(any(ParticipantIdentifier.class));
+    }
+
+    @Test
+    public void negativeMaximumSizeIsRejected() {
+        expectThrows(IllegalArgumentException.class, () -> client(REGISTERED, NOT_REGISTERED, FAILURE, -1));
+    }
+
+    private Object lookupOutcome(LookupClient client) {
+        try {
+            client.getServiceMetadata(PARTICIPANT, DOCUMENT_TYPE);
+            return "no failure";
+        } catch (LookupException | PeppolSecurityException e) {
+            return e;
+        }
+    }
+
     private LookupClient client(Duration registered, Duration notRegistered, Duration failure) {
+        return client(registered, notRegistered, failure, 1000);
+    }
+
+    private LookupClient client(Duration registered, Duration notRegistered, Duration failure, long maximumSize) {
         LookupClientBuilder builder = LookupClientBuilder.newInstance(Mode.of(Mode.TEST))
                 .locator(locator)
                 .provider(provider)
                 .fetcher(fetcher)
                 .reader(reader)
                 .certificateValidator(certificateValidator);
-        return new CachingLookupClient(builder, new LookupCacheTimeToLive(registered, notRegistered, failure), ticker);
+        return new CachingLookupClient(builder, new LookupCacheTimeToLive(registered, notRegistered, failure),
+                maximumSize, ticker);
     }
 
     private static final class FakeTicker extends Ticker {
